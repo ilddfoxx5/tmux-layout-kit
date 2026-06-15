@@ -1,0 +1,13 @@
+# Layout presets read by bin/tmux-up.
+# Only [tables] and quoted key/value strings are supported.
+
+[defaults]
+session_prefix = "eval"
+
+[layouts.review]
+description = "review logs beside a shell"
+windows = "logs:tail -f run.log,shell:"
+
+[layouts.split]
+description = "editor left, test loop right"
+windows = "edit:,test:./tests/run-tests.sh; bash"
