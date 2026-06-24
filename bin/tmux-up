@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../lib/layouts.sh
+. "$here/../lib/layouts.sh"
+
+usage() {
+    cat <<'EOF'
+tmux-up - build tmux sessions from versioned layouts
+
+usage:
+  tmux-up list [--config PATH]
+  tmux-up show <layout> [--config PATH]
+  tmux-up up <layout> [session] [--config PATH] [--dry-run]
+
+env:
+  TMUX_UP_CONFIG  layouts file (default ~/.config/tmux-up/layouts.toml)
+EOF
+}
+
+require_config() {
+    [ -r "$config" ] || layouts_die "cannot read $config"
+}
+
+run_tmux() {
+    if [ "$dry" -eq 1 ]; then
+        printf 'tmux %s\n' "$*"
+    else
+        tmux "$@"
+    fi
+}
+
+cmd_list() {
+    local names
+    require_config
+    names=$(layouts_names "$config")
+    [ -n "$names" ] || layouts_die "no layouts defined in $config"
+    printf '%s\n' "$names"
+}
+
+cmd_show() {
+    local layout=$1 desc pane_name pane_cmd
+    require_config
+    layouts_exists "$config" "$layout" || layouts_die "unknown layout: $layout"
+    printf 'layout: %s\n' "$layout"
+    desc=$(layouts_description "$config" "$layout" || true)
+    if [ -n "$desc" ]; then
+        printf 'about:  %s\n' "$desc"
+    fi
+    while IFS=$'\t' read -r pane_name pane_cmd; do
+        printf '  %-12s %s\n' "$pane_name" "${pane_cmd:-<shell>}"
+    done < <(layouts_panes "$(layouts_windows "$config" "$layout")")
+}
+
+cmd_up() {
+    local layout=$1 session=$2 spec pane_name pane_cmd first=1
+    require_config
+    layouts_exists "$config" "$layout" || layouts_die "unknown layout: $layout"
+    spec=$(layouts_windows "$config" "$layout") || layouts_die "layout $layout has no windows"
+    if [ "$dry" -eq 0 ] && tmux has-session -t "=$session" 2>/dev/null; then
+        tmux attach-session -t "=$session"
+        return 0
+    fi
+    while IFS=$'\t' read -r pane_name pane_cmd; do
+        if [ "$first" -eq 1 ]; then
+            run_tmux new-session -d -s "$session" -n "$pane_name"
+            first=0
+        else
+            run_tmux split-window -t "$session" -h
+            run_tmux select-pane -t "$session" -T "$pane_name"
+        fi
+        if [ -n "$pane_cmd" ]; then
+            run_tmux send-keys -t "$session" "$pane_cmd" C-m
+        fi
+    done < <(layouts_panes "$spec")
+    run_tmux select-layout -t "$session" tiled
+    if [ "$dry" -eq 0 ]; then
+        tmux attach-session -t "=$session"
+    fi
+}
+
+config=$(layouts_default_path)
+dry=0
+args=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        --config)
+            [ $# -ge 2 ] || layouts_die "--config needs a path"
+            config=$2
+            shift 2
+            ;;
+        --dry-run)
+            dry=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            args+=("$1")
+            shift
+            ;;
+    esac
+done
+set -- ${args[@]+"${args[@]}"}
+
+command=${1:-help}
+if [ $# -gt 0 ]; then shift; fi
+
+case $command in
+    list) cmd_list ;;
+    show)
+        [ $# -ge 1 ] || layouts_die "show needs a layout name"
+        cmd_show "$1"
+        ;;
+    up)
+        [ $# -ge 1 ] || layouts_die "up needs a layout name"
+        layout=$1
+        shift
+        prefix=$(layouts_default "$config" session_prefix "eval")
+        session=${1:-"$prefix-$layout"}
+        cmd_up "$layout" "$session"
+        ;;
+    help) usage ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
