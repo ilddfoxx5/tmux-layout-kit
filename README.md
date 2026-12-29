@@ -43,6 +43,10 @@ so commands cannot contain one.
 - an existing session is attached, never rebuilt
 - `up` needs a live tmux server, `--dry-run` does not
 
+## Config lookup
+
+`--config` wins, then `$TMUX_UP_CONFIG`, then `~/.config/tmux-up/layouts.toml`.
+
 ## Tests
 
     ./tests/run-tests.sh
